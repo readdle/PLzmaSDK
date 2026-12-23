@@ -345,10 +345,14 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     Path extractPath = Path::tmpPath();
     extractPath.appendRandomComponent();
     PLZMA_TESTS_ASSERT(extractPath.createDir(true) == true)
+#if !defined(LIBPLZMA_NO_PROGRESS)
     ProgressPathsDelegate progressPaths;
     decoder->setProgressDelegate(&progressPaths);
+#endif
     PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
+#if !defined(LIBPLZMA_NO_PROGRESS)
     decoder->setProgressDelegate(nullptr);
+#endif
     const bool firstFileExists = extractPath.appending("a\xEF\xBF\xBD.txt").exists();
     const bool secondFileExists = extractPath.appending(secondFileName).exists();
     const bool firstFolderFileExists = extractPath.appending("\xEF\xBF\xBD/f.txt").exists();
@@ -365,7 +369,9 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     PLZMA_TESTS_ASSERT(secondFolderFileExists == true)
     PLZMA_TESTS_ASSERT(entriesCountAfterSecondExtract == entriesCountAfterFirstExtract)
     PLZMA_TESTS_ASSERT((firstBFileByte == '5' && secondBFileByte == '6') || (firstBFileByte == '6' && secondBFileByte == '5'))
+#if !defined(LIBPLZMA_NO_PROGRESS)
     PLZMA_TESTS_ASSERT(progressPaths.paths.size() == 6)
+#endif
     return 0;
 }
 
