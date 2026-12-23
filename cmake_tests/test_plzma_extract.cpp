@@ -26,6 +26,8 @@
 
 
 #include <thread>
+#include <set>
+#include <string>
 
 #include "plzma_public_tests.hpp"
 
@@ -269,6 +271,24 @@ static size_t count_dir_entries(const Path & path) {
     return count;
 }
 
+class ProgressPathsDelegate final : public ProgressDelegate {
+public:
+    std::set<std::string> paths;
+    virtual void onProgress(void * LIBPLZMA_NULLABLE context, const String & path, const double progress) override final {
+        paths.insert(path.utf8());
+    }
+};
+
+static int read_first_byte(const Path & path) {
+    FILE * file = path.openFile("rb");
+    if (!file) {
+        return EOF;
+    }
+    const int byte = fgetc(file);
+    fclose(file);
+    return byte;
+}
+
 static plzma_size_t last_item_index(const SharedPtr<Decoder> & decoder, const char * path) {
     plzma_size_t index = 0;
     for (plzma_size_t i = 0, n = decoder->count(); i < n; i++) {
@@ -291,6 +311,8 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     encoder->add(makeSharedInStream("2", 1), "aY.txt");
     encoder->add(makeSharedInStream("3", 1), "Q/f.txt");
     encoder->add(makeSharedInStream("4", 1), "R/f.txt");
+    encoder->add(makeSharedInStream("5", 1), "b\xEF\xBF\xBD.txt");
+    encoder->add(makeSharedInStream("6", 1), "bZ.txt");
     PLZMA_TESTS_ASSERT(encoder->open() == true)
     PLZMA_TESTS_ASSERT(encoder->compress() == true)
     auto content = outStream->copyContent();
@@ -305,6 +327,7 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Y', '.', 0xD83E) == true)
     PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Q', '/', 0xD83D) == true)
     PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'R', '/', 0xD83E) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Z', '.', 0xD83D) == true)
     const uint32_t headerCrc = crc32_of(header, size);
     memcpy(archive + 28, &headerCrc, sizeof(uint32_t));
     const uint32_t startHeaderCrc = crc32_of(archive + 12, 20);
@@ -314,17 +337,24 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     PLZMA_TESTS_ASSERT(decoder->open() == true)
     const auto fileIndex = last_item_index(decoder, "a\xEF\xBF\xBD.txt");
     const auto folderFileIndex = last_item_index(decoder, "\xEF\xBF\xBD/f.txt");
-    char secondFileName[64], secondFolderFileName[64];
+    const auto bFileIndex = last_item_index(decoder, "b\xEF\xBF\xBD.txt");
+    char secondFileName[64], secondFolderFileName[64], secondBFileName[64];
+    snprintf(secondBFileName, 64, "b\xEF\xBF\xBD_%lu.txt", static_cast<unsigned long>(bFileIndex));
     snprintf(secondFileName, 64, "a\xEF\xBF\xBD_%lu.txt", static_cast<unsigned long>(fileIndex));
     snprintf(secondFolderFileName, 64, "\xEF\xBF\xBD/f_%lu.txt", static_cast<unsigned long>(folderFileIndex));
     Path extractPath = Path::tmpPath();
     extractPath.appendRandomComponent();
     PLZMA_TESTS_ASSERT(extractPath.createDir(true) == true)
+    ProgressPathsDelegate progressPaths;
+    decoder->setProgressDelegate(&progressPaths);
     PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
+    decoder->setProgressDelegate(nullptr);
     const bool firstFileExists = extractPath.appending("a\xEF\xBF\xBD.txt").exists();
     const bool secondFileExists = extractPath.appending(secondFileName).exists();
     const bool firstFolderFileExists = extractPath.appending("\xEF\xBF\xBD/f.txt").exists();
     const bool secondFolderFileExists = extractPath.appending(secondFolderFileName).exists();
+    const int firstBFileByte = read_first_byte(extractPath.appending("b\xEF\xBF\xBD.txt"));
+    const int secondBFileByte = read_first_byte(extractPath.appending(secondBFileName));
     const size_t entriesCountAfterFirstExtract = count_dir_entries(extractPath);
     PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
     const size_t entriesCountAfterSecondExtract = count_dir_entries(extractPath);
@@ -334,6 +364,8 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     PLZMA_TESTS_ASSERT(firstFolderFileExists == true)
     PLZMA_TESTS_ASSERT(secondFolderFileExists == true)
     PLZMA_TESTS_ASSERT(entriesCountAfterSecondExtract == entriesCountAfterFirstExtract)
+    PLZMA_TESTS_ASSERT((firstBFileByte == '5' && secondBFileByte == '6') || (firstBFileByte == '6' && secondBFileByte == '5'))
+    PLZMA_TESTS_ASSERT(progressPaths.paths.size() == 6)
     return 0;
 }
 

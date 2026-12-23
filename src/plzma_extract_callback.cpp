@@ -116,16 +116,16 @@ namespace plzma {
         *outStream = stream;
     }
     
-    void ExtractCallback::appendIndexIfNameReplaced(Path & fullPath, const Path & itemPath, const Path & itemName, const UInt32 index) {
+    bool ExtractCallback::appendIndexIfNameReplaced(Path & fullPath, const Path & itemPath, const Path & itemName, const UInt32 index) {
         if (sizeof(wchar_t) != sizeof(uint32_t)) {
-            return;
+            return false;
         }
         if (!::strstr(itemPath.utf8(), "\xEF\xBF\xBD")) {
-            return;
+            return false;
         }
         if (!containsPath(_replacedNamePaths, fullPath)) {
             _replacedNamePaths.push(fullPath);
-            return;
+            return false;
         }
         const char * name = itemName.utf8();
         const char * dot = ::strrchr(name, '.');
@@ -146,7 +146,7 @@ namespace plzma {
             if (!containsPath(_replacedNamePaths, candidate)) {
                 fullPath = static_cast<Path &&>(candidate);
                 _replacedNamePaths.push(fullPath);
-                return;
+                return true;
             }
         }
     }
@@ -213,7 +213,10 @@ namespace plzma {
                 }
             }
             fullPath.append(itemName);
-            appendIndexIfNameReplaced(fullPath, itemPath, itemName, index);
+            if (appendIndexIfNameReplaced(fullPath, itemPath, itemName, index)) {
+                itemPath.removeLastComponent();
+                itemPath.append(fullPath.lastComponent());
+            }
         } else {
             bool isDir = true;
             if (fullPath.exists(&isDir) && isDir) {

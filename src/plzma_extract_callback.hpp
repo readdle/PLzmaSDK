@@ -74,7 +74,7 @@ namespace plzma {
         bool _extracting = false;
         
         void getTestStream(const UInt32 index, ISequentialOutStream ** outStream);
-        void appendIndexIfNameReplaced(Path & fullPath, const Path & itemPath, const Path & itemName, const UInt32 index);
+        bool appendIndexIfNameReplaced(Path & fullPath, const Path & itemPath, const Path & itemName, const UInt32 index);
         void getExtractStream(const UInt32 index, ISequentialOutStream ** outStream);
         
         void process();
