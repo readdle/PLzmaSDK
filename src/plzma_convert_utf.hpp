@@ -323,14 +323,11 @@ static ConversionResult ConvertUTF32toUTF8 (
         unsigned short bytesToWrite = 0;
         const UTF32 byteMask = 0xBF;
         const UTF32 byteMark = 0x80;
-        const UTF32* oldSource = source;
         ch = *source++;
-        if (ch >= UNI_SUR_HIGH_START && ch <= UNI_SUR_HIGH_END && source < sourceEnd &&
-            *source >= UNI_SUR_LOW_START && *source <= UNI_SUR_LOW_END) {
-            ch = ((ch - UNI_SUR_HIGH_START) << halfShift) + (*source++ - UNI_SUR_LOW_START) + halfBase;
-        } else if (ch >= UNI_SUR_HIGH_START && ch <= UNI_SUR_LOW_END) {
+        /* UTF-16 surrogate values are illegal in UTF-32 */
+        if (ch >= UNI_SUR_HIGH_START && ch <= UNI_SUR_LOW_END) {
             if (flags == strictConversion) {
-                source = oldSource; /* return to the illegal value itself */
+                --source; /* return to the illegal value itself */
                 result = sourceIllegal;
                 break;
             }
@@ -351,7 +348,7 @@ static ConversionResult ConvertUTF32toUTF8 (
         
         target += bytesToWrite;
         if (target > targetEnd) {
-            source = oldSource; /* Back up source pointer! */
+            --source; /* Back up source pointer! */
             target -= bytesToWrite; result = targetExhausted; break;
         }
         switch (bytesToWrite) { /* note: everything falls through. */
