@@ -2,6 +2,7 @@
 
 1.4.2: (current):
 - C/C++(core): linux gcc fix.
+- C/C++(core): a 7z password with code points above U+FFFF gives the same key as 7-Zip. Archives that the SDK encrypted earlier with such a password do not open with that password.
 
 1.4.1:
 - C/C++(core): remove unused code and files.

@@ -375,6 +375,43 @@ int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
     return 0;
 }
 
+#if !defined(LIBPLZMA_NO_CRYPTO)
+static const uint8_t kEmojiPassword7z[] = {
+    0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04, 0xF5, 0xC5, 0xAE, 0xF2, 0x10, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1B, 0xE7, 0x79, 0xE9,
+    0xAE, 0xE3, 0xF2, 0xD4, 0x96, 0x5B, 0x09, 0x24, 0xFC, 0x64, 0x94, 0xF3, 0x07, 0xF4, 0x19, 0x59,
+    0x01, 0x04, 0x06, 0x00, 0x01, 0x09, 0x10, 0x00, 0x07, 0x0B, 0x01, 0x00, 0x01, 0x24, 0x06, 0xF1,
+    0x07, 0x01, 0x0A, 0x53, 0x07, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0C, 0x08, 0x00,
+    0x08, 0x0A, 0x01, 0x6F, 0xBC, 0xCF, 0xE0, 0x00, 0x00, 0x05, 0x01, 0x11, 0x0D, 0x00, 0x61, 0x00,
+    0x2E, 0x00, 0x74, 0x00, 0x78, 0x00, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+template<typename T>
+static bool extracts_emoji_password_archive(const T * password) {
+    auto decoder = makeSharedDecoder(makeSharedInStream(kEmojiPassword7z, sizeof(kEmojiPassword7z)), plzma_file_type_7z);
+    decoder->setPassword(password);
+    if (decoder->open() == false) {
+        return false;
+    }
+    auto items = makeShared<ItemOutStreamArray>();
+    auto stream = makeSharedOutStream();
+    items->push(ItemOutStreamArray::ElementType(decoder->itemAt(0), stream));
+    if (decoder->extract(items) == false) {
+        return false;
+    }
+    const auto content = stream->copyContent();
+    return content.second == 8 && memcmp(content.first, "PLzmaSDK", 8) == 0;
+}
+#endif
+
+int test_plzma_extract_emoji_password_uses_7zip_key(void) {
+#if !defined(LIBPLZMA_NO_CRYPTO)
+    PLZMA_TESTS_ASSERT(extracts_emoji_password_archive("p\xF0\x9F\x98\x80") == true)
+    PLZMA_TESTS_ASSERT(extracts_emoji_password_archive(L"p\U0001F600") == true)
+#endif
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     int ret = 0;
     try {
@@ -385,6 +422,10 @@ int main(int argc, char* argv[]) {
         }
         
         if ( (ret = test_plzma_extract_lone_surrogate_names_to_separate_files()) ) {
+            return ret;
+        }
+        
+        if ( (ret = test_plzma_extract_emoji_password_uses_7zip_key()) ) {
             return ret;
         }
         

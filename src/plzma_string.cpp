@@ -68,6 +68,37 @@ namespace StringConvertUTF {
         return dst;
     }
     
+    static bool isAboveBMP(const wchar_t ch) noexcept {
+        using namespace StringConvertUTF;
+        
+        const UTF32 ch32 = static_cast<UTF32>(ch);
+        return ch32 > UNI_MAX_BMP && ch32 <= UNI_MAX_LEGAL_UTF32;
+    }
+    
+    HRESULT StringToUTF16Bstr(const wchar_t * str, BSTR * bstr) noexcept {
+        using namespace StringConvertUTF;
+        
+        size_t len = 0;
+        for (const wchar_t * src = str; *src; src++) {
+            len += isAboveBMP(*src) ? 2 : 1;
+        }
+        *bstr = ::SysAllocStringLen(nullptr, static_cast<UINT>(len));
+        if (!*bstr) {
+            return E_OUTOFMEMORY;
+        }
+        wchar_t * dst = *bstr;
+        for (const wchar_t * src = str; *src; src++) {
+            if (isAboveBMP(*src)) {
+                const UTF32 ch = static_cast<UTF32>(*src) - halfBase;
+                *dst++ = static_cast<wchar_t>((ch >> halfShift) + UNI_SUR_HIGH_START);
+                *dst++ = static_cast<wchar_t>((ch & halfMask) + UNI_SUR_LOW_START);
+            } else {
+                *dst++ = *src;
+            }
+        }
+        return S_OK;
+    }
+    
     void String::moveFrom(String && str, const plzma_erase eraseType) noexcept {
         _ws.erase(eraseType, sizeof(wchar_t) * _size);
         _cs.erase(eraseType, sizeof(char) * _cslen);
