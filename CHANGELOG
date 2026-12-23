@@ -2,6 +2,8 @@
 
 1.4.2: (current):
 - C/C++(core): linux gcc fix.
+- C/C++(core): item paths with code points above U+FFFF, such as emoji, extract with the correct name.
+- C/C++(core): an unpaired UTF-16 surrogate in an item path becomes U+FFFD. A file whose new path is the same as the path of a file extracted before it is written as <name>_<index><ext>.
 - C/C++(core): a 7z password with code points above U+FFFF gives the same key as 7-Zip. Archives that the SDK encrypted earlier with such a password do not open with that password.
 
 1.4.1:
