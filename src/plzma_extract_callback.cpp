@@ -39,6 +39,16 @@ namespace plzma {
     
     using namespace NArchive::NExtract;
     
+    static bool containsPath(const Vector<Path> & paths, const Path & path) {
+        const char * pathUtf8 = path.utf8();
+        for (plzma_size_t i = 0, n = paths.count(); i < n; i++) {
+            if (::strcmp(paths.at(i).utf8(), pathUtf8) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
     STDMETHODIMP ExtractCallback::ReportExtractResult(UInt32 indexType, UInt32 index, Int32 opRes) throw() {
 #if defined(LIBPLZMA_THREAD_UNSAFE)
         return _result;
@@ -106,6 +116,41 @@ namespace plzma {
         *outStream = stream;
     }
     
+    void ExtractCallback::appendIndexIfNameReplaced(Path & fullPath, const Path & itemPath, const Path & itemName, const UInt32 index) {
+        if (sizeof(wchar_t) != sizeof(uint32_t)) {
+            return;
+        }
+        if (!::strstr(itemPath.utf8(), "\xEF\xBF\xBD")) {
+            return;
+        }
+        if (!containsPath(_replacedNamePaths, fullPath)) {
+            _replacedNamePaths.push(fullPath);
+            return;
+        }
+        const char * name = itemName.utf8();
+        const char * dot = ::strrchr(name, '.');
+        const size_t nameLen = ::strlen(name);
+        const int baseLen = static_cast<int>((dot && dot != name) ? static_cast<size_t>(dot - name) : nameLen);
+        const char * ext = name + baseLen;
+        const size_t len = nameLen + 32;
+        RawHeapMemory buff(sizeof(char) * len);
+        const Path dirPath = fullPath.removingLastComponent();
+        for (unsigned long n = 0; ; n++) {
+            const int written = (n == 0) ?
+                ::snprintf(static_cast<char *>(buff), len, "%.*s_%lu%s", baseLen, name, static_cast<unsigned long>(index), ext) :
+                ::snprintf(static_cast<char *>(buff), len, "%.*s_%lu_%lu%s", baseLen, name, static_cast<unsigned long>(index), n, ext);
+            if (written <= 0 || static_cast<size_t>(written) >= len) {
+                throw Exception(plzma_error_code_internal, "Can't generate unique item path.", __FILE__, __LINE__);
+            }
+            Path candidate = dirPath.appending(static_cast<const char *>(buff));
+            if (!containsPath(_replacedNamePaths, candidate)) {
+                fullPath = static_cast<Path &&>(candidate);
+                _replacedNamePaths.push(fullPath);
+                return;
+            }
+        }
+    }
+    
     void ExtractCallback::getExtractStream(const UInt32 index, ISequentialOutStream ** outStream) {
         if (_itemsMap) {
             const auto * pair = _itemsMap->bsearch<plzma_size_t>(index);
@@ -168,6 +213,7 @@ namespace plzma {
                 }
             }
             fullPath.append(itemName);
+            appendIndexIfNameReplaced(fullPath, itemPath, itemName, index);
         } else {
             bool isDir = true;
             if (fullPath.exists(&isDir) && isDir) {

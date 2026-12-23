@@ -237,12 +237,116 @@ int test_plzma_extract_test_settings(void) {
     return 0;
 }
 
+static uint32_t crc32_of(const uint8_t * data, const size_t size) {
+    uint32_t crc = 0xFFFFFFFF;
+    for (size_t i = 0; i < size; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
+        }
+    }
+    return ~crc;
+}
+
+static bool replace_utf16_unit(uint8_t * header, const size_t size, const uint8_t placeholder, const uint8_t next, const uint16_t unit) {
+    for (size_t i = 0; i + 4 <= size; i++) {
+        if (header[i] == placeholder && header[i + 1] == 0 && header[i + 2] == next && header[i + 3] == 0) {
+            header[i] = static_cast<uint8_t>(unit & 0xFF);
+            header[i + 1] = static_cast<uint8_t>(unit >> 8);
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t count_dir_entries(const Path & path) {
+    size_t count = 0;
+    auto it = path.openDir();
+    while (it->next()) {
+        count++;
+    }
+    it->close();
+    return count;
+}
+
+static plzma_size_t last_item_index(const SharedPtr<Decoder> & decoder, const char * path) {
+    plzma_size_t index = 0;
+    for (plzma_size_t i = 0, n = decoder->count(); i < n; i++) {
+        const auto item = decoder->itemAt(i);
+        if (strcmp(item->path().utf8(), path) == 0) {
+            index = item->index();
+        }
+    }
+    return index;
+}
+
+int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
+    if (sizeof(wchar_t) != sizeof(uint32_t)) {
+        return 0;
+    }
+    auto outStream = makeSharedOutStream();
+    auto encoder = makeSharedEncoder(outStream, plzma_file_type_7z, plzma_method_LZMA2);
+    encoder->setShouldCompressHeader(false);
+    encoder->add(makeSharedInStream("1", 1), "aX.txt");
+    encoder->add(makeSharedInStream("2", 1), "aY.txt");
+    encoder->add(makeSharedInStream("3", 1), "Q/f.txt");
+    encoder->add(makeSharedInStream("4", 1), "R/f.txt");
+    PLZMA_TESTS_ASSERT(encoder->open() == true)
+    PLZMA_TESTS_ASSERT(encoder->compress() == true)
+    auto content = outStream->copyContent();
+    uint8_t * archive = static_cast<uint8_t *>(content.first);
+    uint64_t headerOffset = 0, headerSize = 0;
+    memcpy(&headerOffset, archive + 12, sizeof(uint64_t));
+    memcpy(&headerSize, archive + 20, sizeof(uint64_t));
+    PLZMA_TESTS_ASSERT(32 + headerOffset + headerSize == content.second)
+    uint8_t * header = archive + 32 + headerOffset;
+    const size_t size = static_cast<size_t>(headerSize);
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'X', '.', 0xD83D) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Y', '.', 0xD83E) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Q', '/', 0xD83D) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'R', '/', 0xD83E) == true)
+    const uint32_t headerCrc = crc32_of(header, size);
+    memcpy(archive + 28, &headerCrc, sizeof(uint32_t));
+    const uint32_t startHeaderCrc = crc32_of(archive + 12, 20);
+    memcpy(archive + 8, &startHeaderCrc, sizeof(uint32_t));
+    
+    auto decoder = makeSharedDecoder(makeSharedInStream(static_cast<const void *>(archive), content.second), plzma_file_type_7z);
+    PLZMA_TESTS_ASSERT(decoder->open() == true)
+    const auto fileIndex = last_item_index(decoder, "a\xEF\xBF\xBD.txt");
+    const auto folderFileIndex = last_item_index(decoder, "\xEF\xBF\xBD/f.txt");
+    char secondFileName[64], secondFolderFileName[64];
+    snprintf(secondFileName, 64, "a\xEF\xBF\xBD_%lu.txt", static_cast<unsigned long>(fileIndex));
+    snprintf(secondFolderFileName, 64, "\xEF\xBF\xBD/f_%lu.txt", static_cast<unsigned long>(folderFileIndex));
+    Path extractPath = Path::tmpPath();
+    extractPath.appendRandomComponent();
+    PLZMA_TESTS_ASSERT(extractPath.createDir(true) == true)
+    PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
+    const bool firstFileExists = extractPath.appending("a\xEF\xBF\xBD.txt").exists();
+    const bool secondFileExists = extractPath.appending(secondFileName).exists();
+    const bool firstFolderFileExists = extractPath.appending("\xEF\xBF\xBD/f.txt").exists();
+    const bool secondFolderFileExists = extractPath.appending(secondFolderFileName).exists();
+    const size_t entriesCountAfterFirstExtract = count_dir_entries(extractPath);
+    PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
+    const size_t entriesCountAfterSecondExtract = count_dir_entries(extractPath);
+    PLZMA_TESTS_ASSERT(extractPath.remove() == true)
+    PLZMA_TESTS_ASSERT(firstFileExists == true)
+    PLZMA_TESTS_ASSERT(secondFileExists == true)
+    PLZMA_TESTS_ASSERT(firstFolderFileExists == true)
+    PLZMA_TESTS_ASSERT(secondFolderFileExists == true)
+    PLZMA_TESTS_ASSERT(entriesCountAfterSecondExtract == entriesCountAfterFirstExtract)
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     int ret = 0;
     try {
         std::flush(std::cout) << plzma_version() << std::endl;
         
         if ( (ret = test_plzma_extract_test_settings()) ) {
+            return ret;
+        }
+        
+        if ( (ret = test_plzma_extract_lone_surrogate_names_to_separate_files()) ) {
             return ret;
         }
         
