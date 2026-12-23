@@ -713,6 +713,21 @@ int test_plzma_path_test_remove_non_empty_dir2(void) {
     return 0;
 }
 
+int test_plzma_path_test_append_to_surrogate_pair(void) {
+    if (sizeof(wchar_t) != sizeof(uint32_t)) {
+        return 0;
+    }
+    const wchar_t name[] = { static_cast<wchar_t>(0xD83D), static_cast<wchar_t>(0xDE0A), 0 };
+    Path path(name);
+    path.append("a.txt");
+    PLZMA_TESTS_ASSERT(path.count() == 7)
+    PLZMA_TESTS_ASSERT(wcscmp(path.wide(), L"\U0001F60A" WSEP L"a.txt") == 0)
+    path.append(L"b");
+    PLZMA_TESTS_ASSERT(wcscmp(path.wide(), L"\U0001F60A" WSEP L"a.txt" WSEP L"b") == 0)
+    PLZMA_TESTS_ASSERT(strcmp(path.utf8(), "\xF0\x9F\x98\x8A" CSEP "a.txt" CSEP "b") == 0)
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     std::flush(std::cout) << plzma_version() << std::endl;
     int ret = 0;
@@ -734,6 +749,10 @@ int main(int argc, char* argv[]) {
     }
     
     if ( (ret = test_plzma_path_test_append1()) ) {
+        return ret;
+    }
+    
+    if ( (ret = test_plzma_path_test_append_to_surrogate_pair()) ) {
         return ret;
     }
     

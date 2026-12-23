@@ -64,6 +64,7 @@ namespace plzma {
         CMyComPtr<IInArchive> _archive;
         SharedPtr<ItemOutStreamArray> _itemsMap;
         SharedPtr<ItemArray> _itemsArray;
+        Vector<Path> _replacedNamePaths;
         UInt32 _extractingFirstIndex = 0;
         UInt32 _extractingLastIndex = 0;
         Int32 _mode = 0; // The value of the 'NArchive::NExtract::NAskMode' anonymous enum.
@@ -73,6 +74,7 @@ namespace plzma {
         bool _extracting = false;
         
         void getTestStream(const UInt32 index, ISequentialOutStream ** outStream);
+        bool appendIndexIfNameReplaced(Path & fullPath, const Path & itemPath, const Path & itemName, const UInt32 index);
         void getExtractStream(const UInt32 index, ISequentialOutStream ** outStream);
         
         void process();

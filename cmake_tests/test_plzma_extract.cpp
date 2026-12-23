@@ -26,6 +26,8 @@
 
 
 #include <thread>
+#include <set>
+#include <string>
 
 #include "plzma_public_tests.hpp"
 
@@ -237,12 +239,193 @@ int test_plzma_extract_test_settings(void) {
     return 0;
 }
 
+static uint32_t crc32_of(const uint8_t * data, const size_t size) {
+    uint32_t crc = 0xFFFFFFFF;
+    for (size_t i = 0; i < size; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
+        }
+    }
+    return ~crc;
+}
+
+static bool replace_utf16_unit(uint8_t * header, const size_t size, const uint8_t placeholder, const uint8_t next, const uint16_t unit) {
+    for (size_t i = 0; i + 4 <= size; i++) {
+        if (header[i] == placeholder && header[i + 1] == 0 && header[i + 2] == next && header[i + 3] == 0) {
+            header[i] = static_cast<uint8_t>(unit & 0xFF);
+            header[i + 1] = static_cast<uint8_t>(unit >> 8);
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t count_dir_entries(const Path & path) {
+    size_t count = 0;
+    auto it = path.openDir();
+    while (it->next()) {
+        count++;
+    }
+    it->close();
+    return count;
+}
+
+class ProgressPathsDelegate final : public ProgressDelegate {
+public:
+    std::set<std::string> paths;
+    virtual void onProgress(void * LIBPLZMA_NULLABLE context, const String & path, const double progress) override final {
+        paths.insert(path.utf8());
+    }
+};
+
+static int read_first_byte(const Path & path) {
+    FILE * file = path.openFile("rb");
+    if (!file) {
+        return EOF;
+    }
+    const int byte = fgetc(file);
+    fclose(file);
+    return byte;
+}
+
+static plzma_size_t last_item_index(const SharedPtr<Decoder> & decoder, const char * path) {
+    plzma_size_t index = 0;
+    for (plzma_size_t i = 0, n = decoder->count(); i < n; i++) {
+        const auto item = decoder->itemAt(i);
+        if (strcmp(item->path().utf8(), path) == 0) {
+            index = item->index();
+        }
+    }
+    return index;
+}
+
+int test_plzma_extract_lone_surrogate_names_to_separate_files(void) {
+    if (sizeof(wchar_t) != sizeof(uint32_t)) {
+        return 0;
+    }
+    auto outStream = makeSharedOutStream();
+    auto encoder = makeSharedEncoder(outStream, plzma_file_type_7z, plzma_method_LZMA2);
+    encoder->setShouldCompressHeader(false);
+    encoder->add(makeSharedInStream("1", 1), "aX.txt");
+    encoder->add(makeSharedInStream("2", 1), "aY.txt");
+    encoder->add(makeSharedInStream("3", 1), "Q/f.txt");
+    encoder->add(makeSharedInStream("4", 1), "R/f.txt");
+    encoder->add(makeSharedInStream("5", 1), "b\xEF\xBF\xBD.txt");
+    encoder->add(makeSharedInStream("6", 1), "bZ.txt");
+    PLZMA_TESTS_ASSERT(encoder->open() == true)
+    PLZMA_TESTS_ASSERT(encoder->compress() == true)
+    auto content = outStream->copyContent();
+    uint8_t * archive = static_cast<uint8_t *>(content.first);
+    uint64_t headerOffset = 0, headerSize = 0;
+    memcpy(&headerOffset, archive + 12, sizeof(uint64_t));
+    memcpy(&headerSize, archive + 20, sizeof(uint64_t));
+    PLZMA_TESTS_ASSERT(32 + headerOffset + headerSize == content.second)
+    uint8_t * header = archive + 32 + headerOffset;
+    const size_t size = static_cast<size_t>(headerSize);
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'X', '.', 0xD83D) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Y', '.', 0xD83E) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Q', '/', 0xD83D) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'R', '/', 0xD83E) == true)
+    PLZMA_TESTS_ASSERT(replace_utf16_unit(header, size, 'Z', '.', 0xD83D) == true)
+    const uint32_t headerCrc = crc32_of(header, size);
+    memcpy(archive + 28, &headerCrc, sizeof(uint32_t));
+    const uint32_t startHeaderCrc = crc32_of(archive + 12, 20);
+    memcpy(archive + 8, &startHeaderCrc, sizeof(uint32_t));
+    
+    auto decoder = makeSharedDecoder(makeSharedInStream(static_cast<const void *>(archive), content.second), plzma_file_type_7z);
+    PLZMA_TESTS_ASSERT(decoder->open() == true)
+    const auto fileIndex = last_item_index(decoder, "a\xEF\xBF\xBD.txt");
+    const auto folderFileIndex = last_item_index(decoder, "\xEF\xBF\xBD/f.txt");
+    const auto bFileIndex = last_item_index(decoder, "b\xEF\xBF\xBD.txt");
+    char secondFileName[64], secondFolderFileName[64], secondBFileName[64];
+    snprintf(secondBFileName, 64, "b\xEF\xBF\xBD_%lu.txt", static_cast<unsigned long>(bFileIndex));
+    snprintf(secondFileName, 64, "a\xEF\xBF\xBD_%lu.txt", static_cast<unsigned long>(fileIndex));
+    snprintf(secondFolderFileName, 64, "\xEF\xBF\xBD/f_%lu.txt", static_cast<unsigned long>(folderFileIndex));
+    Path extractPath = Path::tmpPath();
+    extractPath.appendRandomComponent();
+    PLZMA_TESTS_ASSERT(extractPath.createDir(true) == true)
+#if !defined(LIBPLZMA_NO_PROGRESS)
+    ProgressPathsDelegate progressPaths;
+    decoder->setProgressDelegate(&progressPaths);
+#endif
+    PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
+#if !defined(LIBPLZMA_NO_PROGRESS)
+    decoder->setProgressDelegate(nullptr);
+#endif
+    const bool firstFileExists = extractPath.appending("a\xEF\xBF\xBD.txt").exists();
+    const bool secondFileExists = extractPath.appending(secondFileName).exists();
+    const bool firstFolderFileExists = extractPath.appending("\xEF\xBF\xBD/f.txt").exists();
+    const bool secondFolderFileExists = extractPath.appending(secondFolderFileName).exists();
+    const int firstBFileByte = read_first_byte(extractPath.appending("b\xEF\xBF\xBD.txt"));
+    const int secondBFileByte = read_first_byte(extractPath.appending(secondBFileName));
+    const size_t entriesCountAfterFirstExtract = count_dir_entries(extractPath);
+    PLZMA_TESTS_ASSERT(decoder->extract(extractPath) == true)
+    const size_t entriesCountAfterSecondExtract = count_dir_entries(extractPath);
+    PLZMA_TESTS_ASSERT(extractPath.remove() == true)
+    PLZMA_TESTS_ASSERT(firstFileExists == true)
+    PLZMA_TESTS_ASSERT(secondFileExists == true)
+    PLZMA_TESTS_ASSERT(firstFolderFileExists == true)
+    PLZMA_TESTS_ASSERT(secondFolderFileExists == true)
+    PLZMA_TESTS_ASSERT(entriesCountAfterSecondExtract == entriesCountAfterFirstExtract)
+    PLZMA_TESTS_ASSERT((firstBFileByte == '5' && secondBFileByte == '6') || (firstBFileByte == '6' && secondBFileByte == '5'))
+#if !defined(LIBPLZMA_NO_PROGRESS)
+    PLZMA_TESTS_ASSERT(progressPaths.paths.size() == 6)
+#endif
+    return 0;
+}
+
+#if !defined(LIBPLZMA_NO_CRYPTO)
+static const uint8_t kEmojiPassword7z[] = {
+    0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04, 0xF5, 0xC5, 0xAE, 0xF2, 0x10, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1B, 0xE7, 0x79, 0xE9,
+    0xAE, 0xE3, 0xF2, 0xD4, 0x96, 0x5B, 0x09, 0x24, 0xFC, 0x64, 0x94, 0xF3, 0x07, 0xF4, 0x19, 0x59,
+    0x01, 0x04, 0x06, 0x00, 0x01, 0x09, 0x10, 0x00, 0x07, 0x0B, 0x01, 0x00, 0x01, 0x24, 0x06, 0xF1,
+    0x07, 0x01, 0x0A, 0x53, 0x07, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0C, 0x08, 0x00,
+    0x08, 0x0A, 0x01, 0x6F, 0xBC, 0xCF, 0xE0, 0x00, 0x00, 0x05, 0x01, 0x11, 0x0D, 0x00, 0x61, 0x00,
+    0x2E, 0x00, 0x74, 0x00, 0x78, 0x00, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+template<typename T>
+static bool extracts_emoji_password_archive(const T * password) {
+    auto decoder = makeSharedDecoder(makeSharedInStream(kEmojiPassword7z, sizeof(kEmojiPassword7z)), plzma_file_type_7z);
+    decoder->setPassword(password);
+    if (decoder->open() == false) {
+        return false;
+    }
+    auto items = makeShared<ItemOutStreamArray>();
+    auto stream = makeSharedOutStream();
+    items->push(ItemOutStreamArray::ElementType(decoder->itemAt(0), stream));
+    if (decoder->extract(items) == false) {
+        return false;
+    }
+    const auto content = stream->copyContent();
+    return content.second == 8 && memcmp(content.first, "PLzmaSDK", 8) == 0;
+}
+#endif
+
+int test_plzma_extract_emoji_password_uses_7zip_key(void) {
+#if !defined(LIBPLZMA_NO_CRYPTO)
+    PLZMA_TESTS_ASSERT(extracts_emoji_password_archive("p\xF0\x9F\x98\x80") == true)
+    PLZMA_TESTS_ASSERT(extracts_emoji_password_archive(L"p\U0001F600") == true)
+#endif
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     int ret = 0;
     try {
         std::flush(std::cout) << plzma_version() << std::endl;
         
         if ( (ret = test_plzma_extract_test_settings()) ) {
+            return ret;
+        }
+        
+        if ( (ret = test_plzma_extract_lone_surrogate_names_to_separate_files()) ) {
+            return ret;
+        }
+        
+        if ( (ret = test_plzma_extract_emoji_password_uses_7zip_key()) ) {
             return ret;
         }
         
