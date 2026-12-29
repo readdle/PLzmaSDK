@@ -725,6 +725,10 @@ int test_plzma_path_test_append_to_surrogate_pair(void) {
     path.append(L"b");
     PLZMA_TESTS_ASSERT(wcscmp(path.wide(), L"\U0001F60A" WSEP L"a.txt" WSEP L"b") == 0)
     PLZMA_TESTS_ASSERT(strcmp(path.utf8(), "\xF0\x9F\x98\x8A" CSEP "a.txt" CSEP "b") == 0)
+    Path dirPath(L"dir");
+    dirPath.append(name);
+    PLZMA_TESTS_ASSERT(dirPath.count() == 5)
+    PLZMA_TESTS_ASSERT(wcscmp(dirPath.wide(), L"dir" WSEP L"\U0001F60A") == 0)
     return 0;
 }
 
