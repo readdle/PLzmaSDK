@@ -412,6 +412,20 @@ int test_plzma_extract_emoji_password_uses_7zip_key(void) {
     return 0;
 }
 
+int test_plzma_extract_emoji_item_name_from_7z_encoder(void) {
+    auto outStream = makeSharedOutStream();
+    auto encoder = makeSharedEncoder(outStream, plzma_file_type_7z, plzma_method_LZMA2);
+    encoder->add(makeSharedInStream("1", 1), Path(L"smile \xD83D\xDE0A.txt"));
+    PLZMA_TESTS_ASSERT(encoder->open() == true)
+    PLZMA_TESTS_ASSERT(encoder->compress() == true)
+    const auto content = outStream->copyContent();
+    auto decoder = makeSharedDecoder(makeSharedInStream(static_cast<const void *>(content.first), content.second), plzma_file_type_7z);
+    PLZMA_TESTS_ASSERT(decoder->open() == true)
+    PLZMA_TESTS_ASSERT(decoder->count() == 1)
+    PLZMA_TESTS_ASSERT(strcmp(decoder->itemAt(0)->path().utf8(), "smile \xF0\x9F\x98\x8A.txt") == 0)
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     int ret = 0;
     try {
@@ -426,6 +440,10 @@ int main(int argc, char* argv[]) {
         }
         
         if ( (ret = test_plzma_extract_emoji_password_uses_7zip_key()) ) {
+            return ret;
+        }
+        
+        if ( (ret = test_plzma_extract_emoji_item_name_from_7z_encoder()) ) {
             return ret;
         }
         
