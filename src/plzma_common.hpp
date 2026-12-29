@@ -49,6 +49,8 @@ namespace plzma {
 
     LIBPLZMA_CPP_API_PRIVATE(FILETIME) UnixTimeToFILETIME(const time_t t) noexcept;
     
+    LIBPLZMA_CPP_API_PRIVATE(HRESULT) StringToUTF16Bstr(const wchar_t * str, BSTR * bstr) noexcept;
+    
 } // namespace plzma
 
 #endif // !__PLZMA_COMMON_HPP__

@@ -113,7 +113,12 @@ namespace plzma {
             NWindows::NCOM::CPropVariant prop;
             switch (propID) {
                 case kpidIsAnti: prop = false; break;
-                case kpidPath: prop = _source.archivePath.wide(); break;
+                case kpidPath:
+                    if ( (_result = StringToUTF16Bstr(_source.archivePath.wide(), &prop.bstrVal)) != S_OK) {
+                        return _result;
+                    }
+                    prop.vt = VT_BSTR;
+                    break;
                 case kpidIsDir: prop = false; break;
                 case kpidSize: prop = _source.stat.size; break;
                 //case kpidAttrib: prop = dirItem.Attrib; break; // 9

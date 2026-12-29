@@ -43,6 +43,62 @@ namespace StringConvertUTF {
 
 } // namespace StringConvertUTF
     
+    static size_t joinSurrogatePairs(wchar_t * LIBPLZMA_NONNULL str, const size_t from, const size_t size) noexcept {
+        using namespace StringConvertUTF;
+        
+        if (sizeof(wchar_t) != sizeof(UTF32)) {
+            return size;
+        }
+        size_t dst = from;
+        for (size_t src = from; src < size; src++, dst++) {
+            const UTF32 high = static_cast<UTF32>(str[src]);
+            if (high >= UNI_SUR_HIGH_START && high <= UNI_SUR_HIGH_END && (src + 1) < size) {
+                const UTF32 low = static_cast<UTF32>(str[src + 1]);
+                if (low >= UNI_SUR_LOW_START && low <= UNI_SUR_LOW_END) {
+                    str[dst] = static_cast<wchar_t>(((high - UNI_SUR_HIGH_START) << halfShift) + (low - UNI_SUR_LOW_START) + halfBase);
+                    src++;
+                    continue;
+                }
+            }
+            str[dst] = str[src];
+        }
+        if (dst < size) {
+            ::memset(str + dst, 0, sizeof(wchar_t) * (size - dst));
+        }
+        return dst;
+    }
+    
+    static bool isAboveBMP(const wchar_t ch) noexcept {
+        using namespace StringConvertUTF;
+        
+        const UTF32 ch32 = static_cast<UTF32>(ch);
+        return ch32 > UNI_MAX_BMP && ch32 <= UNI_MAX_LEGAL_UTF32;
+    }
+    
+    HRESULT StringToUTF16Bstr(const wchar_t * str, BSTR * bstr) noexcept {
+        using namespace StringConvertUTF;
+        
+        size_t len = 0;
+        for (const wchar_t * src = str; *src; src++) {
+            len += isAboveBMP(*src) ? 2 : 1;
+        }
+        *bstr = ::SysAllocStringLen(nullptr, static_cast<UINT>(len));
+        if (!*bstr) {
+            return E_OUTOFMEMORY;
+        }
+        wchar_t * dst = *bstr;
+        for (const wchar_t * src = str; *src; src++) {
+            if (isAboveBMP(*src)) {
+                const UTF32 ch = static_cast<UTF32>(*src) - halfBase;
+                *dst++ = static_cast<wchar_t>((ch >> halfShift) + UNI_SUR_HIGH_START);
+                *dst++ = static_cast<wchar_t>((ch & halfMask) + UNI_SUR_LOW_START);
+            } else {
+                *dst++ = *src;
+            }
+        }
+        return S_OK;
+    }
+    
     void String::moveFrom(String && str, const plzma_erase eraseType) noexcept {
         _ws.erase(eraseType, sizeof(wchar_t) * _size);
         _cs.erase(eraseType, sizeof(char) * _cslen);
@@ -81,7 +137,7 @@ namespace StringConvertUTF {
             _ws.resize(sizeof(wchar_t) * (len + 1));
             ::memcpy(_ws, str, sizeof(wchar_t) * len);
             static_cast<wchar_t *>(_ws)[len] = 0;
-            _size = static_cast<plzma_size_t>(len);
+            _size = static_cast<plzma_size_t>(joinSurrogatePairs(_ws, 0, len));
             _cs.clear(eraseType, sizeof(char) * _cslen);
             _cslen = 0;
         } else {
@@ -229,7 +285,7 @@ namespace StringConvertUTF {
                 }
             }
             static_cast<wchar_t *>(_ws)[dstSize] = 0;
-            _size = static_cast<plzma_size_t>(dstSize);
+            _size = static_cast<plzma_size_t>(joinSurrogatePairs(_ws, (_size > 0) ? (_size - 1) : 0, dstSize));
             _cs.clear(eraseType, sizeof(char) * _cslen);
             _cslen = 0;
         }
